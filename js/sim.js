@@ -1,11 +1,9 @@
 // Authoritative battle simulation. Pure JS: runs on the host (or solo) and in Node tests.
 import { FACTIONS, MAP, makeRng, angDiff, clamp } from './data.js';
-import { FL, ST, defaultFiles, clampFiles, effFiles, defaultWidth, unitGeom, ptSegClosest, segSegDist } from './formation.js';
+import { FL, ST, ARC, ART_ARC, defaultFiles, clampFiles, effFiles, defaultWidth, unitGeom, ptSegClosest, segSegDist } from './formation.js';
 
 export { FL, ST };
 
-const ARC = 0.62;          // musket firing arc (radians either side of facing)
-const ART_ARC = 0.5;
 const _p = { x: 0, z: 0 };
 
 // ---------------------------------------------------------------------------

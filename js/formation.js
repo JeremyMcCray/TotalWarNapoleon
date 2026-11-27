@@ -5,6 +5,9 @@ import { clamp } from './data.js';
 export const FL = { RUN: 1, FAW: 2, SQUARE: 4, MELEE_MODE: 8, SHATTERED: 32 };
 export const ST = { IDLE: 0, MOVING: 1, MELEE: 2, ROUTING: 3, GONE: 4 };
 
+export const ARC = 0.62;      // musket firing arc (radians either side of facing)
+export const ART_ARC = 0.5;   // artillery firing arc
+
 const SQ_RANKS = 3;
 const CREW = [[-1.3, -1.6], [1.3, -1.6], [-1.5, -3.1], [1.5, -3.1], [0, -4.4], [0, -5.8]];
 

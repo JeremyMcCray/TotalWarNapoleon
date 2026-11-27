@@ -78,6 +78,10 @@ the guest sends orders. Things worth knowing:
   fight in open order: harder to hit, weak in melee.
 - **Artillery.** Round shot at long range (worst against a line taken from the
   flank), canister up close. Guns take a few seconds to set up after moving.
+  Round shot leaves a smoke trail so you can follow it in flight.
+- **Aim lines.** A selected musket or artillery unit shows its firing arc on the
+  ground in white (orange marks canister range) and a red line to the enemy it
+  is shooting at. A square shows a full circle.
 - **Cavalry.** Devastating when charging infantry in line, artillery or
   skirmishers; helpless against a formed square.
 - **Squares.** Proof against cavalry but a fat target for muskets and cannon.

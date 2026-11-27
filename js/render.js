@@ -1,7 +1,7 @@
 // 3D view: terrain, forests, instanced soldiers, banners, markers, effects.
 import * as THREE from '../vendor/three.module.min.js';
 import { MAP, FACTIONS, angDiff, clamp } from './data.js';
-import { ST, FL, effFiles, slotLocal, gunCount } from './formation.js';
+import { ST, FL, ARC, ART_ARC, effFiles, slotLocal, gunCount } from './formation.js';
 import { infantryGeo, cavalryGeo, cannonGeo, corpseGeo, horseCorpseGeo, treeGeos, soldierMaterial } from './models.js';
 import { Effects } from './effects.js';
 import { drawFlag, drawUnitIcon } from './icons.js';
@@ -10,6 +10,8 @@ const FOG = 0xbccddb;
 const _o = { a: 0, b: 0, h: 0 };
 const _v = new THREE.Vector3();
 const IDENT = [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1];
+const AIM_PTS = 128, AIM_STEP = 6;   // samples per aim ribbon, metres between samples
+const _a = { x: 0, z: 0, nx: 0, nz: 0 };
 
 export class View {
   constructor(canvas, world, terrain, mySide, sfx) {
@@ -37,6 +39,7 @@ export class View {
     this.effects = new Effects(this.scene, terrain, FOG);
     this.buildSoldiers();
     this.buildMarkers();
+    this.buildAim();
     this.resize();
   }
 
@@ -399,6 +402,77 @@ export class View {
     for (let i = this.markerCursor; i < this.markers.length; i++) this.markers[i].visible = false;
   }
 
+  // ---------------------------------------------------------------- aim lines
+  // Selected shooters show their firing arc (the same range and arc the simulation uses) and a line to their target.
+  buildAim() {
+    this.aims = [];
+    this.aimCursor = 0;
+    const mk = (color, opacity) => new THREE.MeshBasicMaterial({ color, transparent: true, opacity, depthWrite: false, side: THREE.DoubleSide });
+    this.aimMats = { arc: mk(0xffffff, 0.7), can: mk(0xffb347, 0.7), tgt: mk(0xff4a32, 0.9) };
+    const idx = new Uint16Array((AIM_PTS - 1) * 6);
+    for (let i = 0; i < AIM_PTS - 1; i++) idx.set([2 * i, 2 * i + 1, 2 * i + 2, 2 * i + 1, 2 * i + 3, 2 * i + 2], i * 6);
+    this.aimIndex = new THREE.BufferAttribute(idx, 1);
+  }
+
+  // A ribbon draped over the ground through n samples of at(t, out) -> {x, z, nx, nz} (n = sideways unit vector).
+  // Its width follows the distance to the camera so it stays a few pixels wide at any zoom.
+  ribbon(kind, n, at) {
+    let m = this.aims[this.aimCursor++];
+    if (!m) {
+      const g = new THREE.BufferGeometry();
+      g.setAttribute('position', new THREE.BufferAttribute(new Float32Array(AIM_PTS * 6), 3).setUsage(THREE.DynamicDrawUsage));
+      g.setIndex(this.aimIndex);
+      m = new THREE.Mesh(g, this.aimMats[kind]);
+      m.frustumCulled = false; m.renderOrder = 3;
+      this.scene.add(m); this.aims.push(m);
+    }
+    m.material = this.aimMats[kind]; m.visible = true;
+    n = clamp(n, 2, AIM_PTS);
+    const T = this.terrain, c = this.camera.position, pos = m.geometry.attributes.position, arr = pos.array;
+    for (let i = 0; i < n; i++) {
+      at(i / (n - 1), _a);
+      const w = clamp(Math.hypot(c.x - _a.x, c.y - T.height(_a.x, _a.z), c.z - _a.z) * 0.0016, 0.12, 4);
+      const ax = _a.x - _a.nx * w, az = _a.z - _a.nz * w, bx = _a.x + _a.nx * w, bz = _a.z + _a.nz * w, o = i * 6;
+      arr[o] = ax; arr[o + 1] = T.height(ax, az) + 0.45; arr[o + 2] = az;
+      arr[o + 3] = bx; arr[o + 4] = T.height(bx, bz) + 0.45; arr[o + 5] = bz;
+    }
+    pos.needsUpdate = true;
+    m.geometry.setDrawRange(0, (n - 1) * 6);
+  }
+  aimSeg(kind, x0, z0, x1, z1) {
+    const dx = x1 - x0, dz = z1 - z0, l = Math.hypot(dx, dz) || 1, nx = -dz / l, nz = dx / l;
+    this.ribbon(kind, Math.ceil(l / AIM_STEP) + 1, (t, o) => { o.x = x0 + dx * t; o.z = z0 + dz * t; o.nx = nx; o.nz = nz; });
+  }
+  aimArc(kind, cx, cz, r, a0, a1) {
+    this.ribbon(kind, Math.ceil((a1 - a0) * r / AIM_STEP) + 1, (t, o) => {
+      const a = a0 + (a1 - a0) * t;
+      o.nx = Math.sin(a); o.nz = Math.cos(a); o.x = cx + o.nx * r; o.z = cz + o.nz * r;
+    });
+  }
+
+  updateAim() {
+    this.aimCursor = 0;
+    const W = this.world;
+    // fade the arcs as the selection grows so a whole army's worth does not bury the field
+    this.aimMats.arc.opacity = this.aimMats.can.opacity = clamp(0.95 - 0.07 * this.selection.size, 0.3, 0.8);
+    for (const id of this.selection) {
+      const u = W.units[id];
+      if (!u || u.def.range <= 0 || u.st === ST.GONE || u.st === ST.ROUTING) continue;
+      const def = u.def, R = def.range, x = u.x, z = u.z;
+      if (u.sq) this.aimArc('arc', x, z, R, 0, Math.PI * 2);   // a square shoots all round
+      else {
+        const arc = def.cls === 'art' ? ART_ARC : ARC, a0 = u.f - arc, a1 = u.f + arc;
+        this.aimSeg('arc', x, z, x + Math.sin(a0) * R, z + Math.cos(a0) * R);
+        this.aimSeg('arc', x, z, x + Math.sin(a1) * R, z + Math.cos(a1) * R);
+        this.aimArc('arc', x, z, R, a0, a1);
+        if (def.canister) this.aimArc('can', x, z, def.canister, a0, a1);
+      }
+      const t = u.tgt >= 0 ? W.units[u.tgt] : null;
+      if (t && t.st !== ST.GONE) this.aimSeg('tgt', x, z, t.x, t.z);
+    }
+    for (let i = this.aimCursor; i < this.aims.length; i++) this.aims[i].visible = false;
+  }
+
   // ---------------------------------------------------------------- events -> effects
   handleEvents(events) {
     const T = this.terrain, fx_ = this.effects, sfx = this.sfx, W = this.world;
@@ -513,6 +587,7 @@ export class View {
     this.camera.updateMatrixWorld();
     this.updateSoldiers(dt);
     this.updateMarkers();
+    this.updateAim();
     this.effects.update(dt);
     this.renderer.render(this.scene, this.camera);
   }

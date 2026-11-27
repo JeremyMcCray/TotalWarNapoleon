@@ -1,7 +1,7 @@
 // Powder smoke, muzzle flashes, cannonballs and dirt.
 import * as THREE from '../vendor/three.module.min.js';
 
-const MAXP = 7000;
+const MAXP = 12000;
 
 export class Effects {
   constructor(scene, terrain, fogColor) {
@@ -27,7 +27,7 @@ export class Effects {
         void main() {
           vec4 mv = modelViewMatrix * vec4(position, 1.0);
           gl_Position = projectionMatrix * mv;
-          gl_PointSize = min(aSize * uScale / max(1.0, -mv.z), 420.0);
+          gl_PointSize = clamp(aSize * uScale / max(1.0, -mv.z), 2.5, 420.0);
           vColor = aColor;
           vFog = smoothstep(uFogNear, uFogFar, -mv.z);
         }`,
@@ -106,7 +106,19 @@ export class Effects {
 
   ball(x0, y0, z0, x1, y1, z1, flight, onLand) {
     if (this.balls.length >= 64) return;
-    this.balls.push({ x0, y0, z0, x1, y1, z1, t: 0, flight: Math.max(0.1, flight), apex: Math.hypot(x1 - x0, z1 - z0) * 0.035, onLand });
+    this.balls.push({ x0, y0, z0, x1, y1, z1, px: x0, py: y0, pz: z0, t: 0, flight: Math.max(0.1, flight), apex: Math.hypot(x1 - x0, z1 - z0) * 0.035, onLand });
+  }
+
+  // pale smoke streak left behind a ball between two positions, so the shot can be followed by eye
+  trail(x0, y0, z0, x1, y1, z1) {
+    const R = Math.random;
+    const d = Math.hypot(x1 - x0, y1 - y0, z1 - z0);
+    const n = Math.min(40, Math.ceil(d / 1.5));
+    for (let i = 1; i <= n; i++) {
+      const t = i / n;
+      this.spawn(x0 + (x1 - x0) * t, y0 + (y1 - y0) * t, z0 + (z1 - z0) * t,
+        (R() - 0.5) * 0.5, (R() - 0.5) * 0.3, (R() - 0.5) * 0.5, 1 + R() * 0.4, 1.9, 3.2, 0.97, 0.95, 0.9, 0.85, 0, 0.6);
+    }
   }
 
   update(dt) {
@@ -142,25 +154,26 @@ export class Effects {
       col[i * 4 + 3] = meta[m + 4] * (1 - k) * (1 - k * 0.3) * fadeIn;
       i++;
     }
-    const g = this.geo;
-    g.setDrawRange(0, this.n);
-    g.attributes.position.needsUpdate = true; g.attributes.aColor.needsUpdate = true; g.attributes.aSize.needsUpdate = true;
-
-    // cannonballs
+    // cannonballs (each leaves a smoke trail; landing callbacks may launch a bounce, so swap the list first)
     let bi = 0;
-    const keepB = [];
-    for (const b of this.balls) {
+    const flying = this.balls, keepB = this.balls = [];
+    for (const b of flying) {
       b.t += dt;
       const k = b.t / b.flight;
-      if (k >= 1) { if (b.onLand) b.onLand(); continue; }
+      if (k >= 1) { this.trail(b.px, b.py, b.pz, b.x1, b.y1, b.z1); if (b.onLand) b.onLand(); continue; }
       const x = b.x0 + (b.x1 - b.x0) * k, z = b.z0 + (b.z1 - b.z0) * k;
       const y = b.y0 + (b.y1 - b.y0) * k + 4 * b.apex * k * (1 - k);
+      this.trail(b.px, b.py, b.pz, x, y, z);
+      b.px = x; b.py = y; b.pz = z;
       this._m.makeTranslation(x, y, z);
       this.ballMesh.setMatrixAt(bi++, this._m);
       keepB.push(b);
     }
-    this.balls = keepB;
     this.ballMesh.count = bi;
     this.ballMesh.instanceMatrix.needsUpdate = true;
+
+    const g = this.geo;
+    g.setDrawRange(0, this.n);
+    g.attributes.position.needsUpdate = true; g.attributes.aColor.needsUpdate = true; g.attributes.aSize.needsUpdate = true;
   }
 }
