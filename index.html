@@ -1,0 +1,114 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Line of Battle — Napoleonic tactics</title>
+<meta name="description" content="A 3D, browser-based Napoleonic battle game. France against Great Britain, solo or peer-to-peer multiplayer.">
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns=%27http://www.w3.org/2000/svg%27 viewBox=%270 0 32 32%27%3E%3Crect width=%2732%27 height=%2732%27 rx=%275%27 fill=%27%232e2419%27/%3E%3Cpath d=%27M7 9h18v14H7z%27 fill=%27%23f3ead2%27 stroke=%27%23d8b25a%27 stroke-width=%272%27/%3E%3Cpath d=%27M7 9l18 14M25 9L7 23%27 stroke=%27%231c1a16%27 stroke-width=%272%27/%3E%3C/svg%3E">
+<link rel="stylesheet" href="css/style.css">
+</head>
+<body>
+<canvas id="c"></canvas>
+<div id="selbox"></div>
+
+<!-- ======================= HUD ======================= -->
+<div id="hud" class="hidden">
+  <div id="topbar">
+    <div class="army" id="army0"></div>
+    <div id="mid"><div id="clock">Deployment</div><div id="netstat"></div></div>
+    <div class="army right" id="army1"></div>
+  </div>
+  <div id="sysbtns">
+    <button id="helpBtn" class="sys">Controls</button>
+    <button id="muteBtn" class="sys">Sound: on</button>
+    <button id="concedeBtn" class="sys">Concede</button>
+  </div>
+  <div id="feed"></div>
+  <div id="deploybar" class="panel">
+    <div><b>Deployment phase</b><div id="deploytxt" class="dim"></div></div>
+    <button id="readyBtn" class="big">Start battle</button>
+  </div>
+  <div id="help" class="panel hidden">
+    <h3>Controls</h3>
+    <table>
+      <tr><td>W A S D / arrows</td><td>Move camera</td></tr>
+      <tr><td>Q / E</td><td>Rotate camera</td></tr>
+      <tr><td>Mouse wheel, Z / X</td><td>Zoom, tilt</td></tr>
+      <tr><td>Middle-drag</td><td>Rotate and tilt</td></tr>
+      <tr><td>Left-click / drag</td><td>Select unit / box-select</td></tr>
+      <tr><td>Double-click unit</td><td>Select all of that type</td></tr>
+      <tr><td>Ctrl+A, Ctrl+1–9, 1–9</td><td>Select all, set group, recall group</td></tr>
+      <tr><td>Right-click ground</td><td>Move (double-click or Shift: run)</td></tr>
+      <tr><td>Right-drag</td><td>Draw the line: sets width and facing</td></tr>
+      <tr><td>Right-click enemy</td><td>Attack (fire if armed with muskets)</td></tr>
+      <tr><td>Alt + right-click enemy</td><td>Charge with the bayonet</td></tr>
+      <tr><td>H, R, F, M, G</td><td>Halt, run, fire at will, melee mode, square</td></tr>
+      <tr><td>Space, P</td><td>Jump to your army, pause (solo only)</td></tr>
+    </table>
+    <p class="dim">Infantry must halt to fire. Squares stop cavalry but suffer under musketry and cannon. Hit flanks and rear to break morale. Keep your general near the line.</p>
+  </div>
+  <div id="bottom">
+    <div id="minimapWrap" class="panel"><canvas id="minimap" width="200" height="200"></canvas></div>
+    <div id="info" class="panel"></div>
+    <div id="cardsWrap" class="panel"><div id="cards"></div><div id="cmds"></div></div>
+  </div>
+  <div id="tooltip"></div>
+  <div id="endscreen" class="hidden"></div>
+</div>
+
+<!-- ======================= MENU ======================= -->
+<div id="menu">
+  <div class="panel menupanel">
+    <div class="kicker">Napoleonic tactics · 1805–1815</div>
+    <h1>Line of Battle</h1>
+    <div id="menuMain">
+      <div class="field">
+        <label>Your nation</label>
+        <div class="choice" id="factionChoice">
+          <button data-v="france" class="opt on"><canvas width="60" height="40"></canvas><span>France</span></button>
+          <button data-v="britain" class="opt"><canvas width="60" height="40"></canvas><span>Great Britain</span></button>
+        </div>
+      </div>
+      <div class="field">
+        <label>Army size</label>
+        <div class="choice" id="sizeChoice">
+          <button data-v="small" class="opt">Small<small>9 units</small></button>
+          <button data-v="medium" class="opt on">Medium<small>15 units</small></button>
+          <button data-v="large" class="opt">Large<small>20 units</small></button>
+        </div>
+      </div>
+      <div class="modes">
+        <button id="btnSolo" class="big">Battle the AI</button>
+        <button id="btnHost" class="big">Host multiplayer</button>
+        <button id="btnJoin" class="big alt">Join a game</button>
+      </div>
+      <p class="dim small">Multiplayer is one-against-one and peer-to-peer: the host shares a five-letter code, the other player joins with it. Best played with a mouse and keyboard.</p>
+    </div>
+
+    <div id="menuHost" class="hidden">
+      <h2>Hosting a battle</h2>
+      <p id="hostStatus" class="status">Opening a room…</p>
+      <div id="hostCodeBox" class="hidden">
+        <div class="codelabel">Room code</div>
+        <div id="hostCode" class="code">-----</div>
+        <div class="row"><input id="hostLink" readonly><button id="copyLink" class="ghostbtn">Copy invite link</button></div>
+      </div>
+      <div class="row"><button id="hostStart" class="big" disabled>Begin deployment</button><button class="ghostbtn back">Back</button></div>
+    </div>
+
+    <div id="menuJoin" class="hidden">
+      <h2>Join a battle</h2>
+      <p class="dim">Enter the room code your opponent sent you. The host chose the nations and army size.</p>
+      <div class="row"><input id="joinCode" maxlength="5" placeholder="CODE" autocomplete="off" spellcheck="false"><button id="joinGo" class="big">Join</button></div>
+      <p id="joinStatus" class="status"></p>
+      <div class="row"><button class="ghostbtn back">Back</button></div>
+    </div>
+  </div>
+</div>
+<div id="fatal" class="hidden"></div>
+
+<script src="vendor/peerjs.min.js"></script>
+<script type="module" src="js/main.js"></script>
+</body>
+</html>
