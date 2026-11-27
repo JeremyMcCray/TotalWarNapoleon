@@ -1,7 +1,7 @@
 // 3D view: terrain, forests, instanced soldiers, banners, markers, effects.
 import * as THREE from '../vendor/three.module.min.js';
 import { MAP, FACTIONS, angDiff, clamp } from './data.js';
-import { ST, FL, ARC, ART_ARC, effFiles, slotLocal, gunCount } from './formation.js';
+import { ST, FL, ARC, ART_ARC, effFiles, slotLocal, aboutFaceSlot, gunCount } from './formation.js';
 import { infantryGeo, cavalryGeo, cannonGeo, corpseGeo, horseCorpseGeo, treeGeos, soldierMaterial } from './models.js';
 import { Effects } from './effects.js';
 import { drawFlag, drawUnitIcon } from './icons.js';
@@ -194,6 +194,8 @@ export class View {
       this.horseCorpses = { mesh, next: 0, total: 0 };
     }
     this._m4 = new THREE.Matrix4(); this._q = new THREE.Quaternion(); this._s = new THREE.Vector3(1, 1, 1); this._p = new THREE.Vector3(); this._c = new THREE.Color();
+    const most = world.units.reduce((m, u) => Math.max(m, u.maxMen), 1);
+    this._perm = new Int32Array(most); this._tmp = new Float32Array(most);
 
     // per-unit view state
     this.views = [];
@@ -204,6 +206,7 @@ export class View {
         px: new Float32Array(n), pz: new Float32Array(n), hd: new Float32Array(n), ph: new Float32Array(n), amp: new Float32Array(n),
         jx: new Float32Array(n), jz: new Float32Array(n), spv: new Float32Array(n),
         snap: true, aim: 0, fireUntil: -1, recoil: new Float32Array(8), bannerKey: '',
+        f: u.f, ux: u.x, uz: u.z, mh: u.f, mt: 0, gh: u.f,   // last facing and position seen, march heading and its hold time, gun heading
       };
       for (let i = 0; i < n; i++) {
         const a = Math.random() * 6.283, r = Math.sqrt(Math.random());
@@ -259,6 +262,16 @@ export class View {
     v.n = l;
   }
 
+  // The unit has about-faced: every man keeps the ground he stands on and takes the slot that now lies there.
+  aboutFace(v) {
+    const u = v.u, n = v.n, perm = this._perm, tmp = this._tmp;
+    for (let j = 0; j < n; j++) perm[j] = aboutFaceSlot(u, j);
+    for (const arr of [v.px, v.pz, v.hd, v.ph, v.amp]) {
+      tmp.set(arr.subarray(0, n));
+      for (let j = 0; j < n; j++) arr[j] = tmp[perm[j]];
+    }
+  }
+
   updateSoldiers(dt) {
     const world = this.world, T = this.terrain, time = this.time, fx_ = this.effects;
     for (const M of this.meshList) M.cursor = 0;
@@ -275,6 +288,15 @@ export class View {
 
       const n = v.n;
       const routing = u.st === ST.ROUTING, melee = u.st === ST.MELEE, cav = def.cls === 'cav';
+      if (!v.snap && !routing && n === u.men && Math.abs(angDiff(u.f, v.f)) > Math.PI / 2) this.aboutFace(v);
+      v.f = u.f;
+      // On the march the men face the way the unit is going, which need not be the way its line faces.
+      // (The simulation moves in steps, so one step's heading is held across the frames until the next.)
+      const mvx = u.x - v.ux, mvz = u.z - v.uz;
+      v.ux = u.x; v.uz = u.z;
+      if (dt > 0 && !v.snap && mvx * mvx + mvz * mvz > 0.16 * dt * dt) { v.mh = Math.atan2(mvx, mvz); v.mt = 0.25; }
+      else if (v.mt > 0) v.mt -= dt;
+      const march = u.st === ST.MOVING && v.mt > 0 && !(u.flags & FL.SQUARE);
       const fx = Math.sin(u.f), fz = Math.cos(u.f), rx = -fz, rz = fx;
       const maxSp = (u.st === ST.MOVING || routing) ? def.run * 1.35 : def.walk * 1.9;
       const hurry = Math.max(maxSp, def.run * 1.6);
@@ -293,7 +315,7 @@ export class View {
           slotLocal(u, i, _o);
           let a = _o.a, b = _o.b;
           if (melee) { a += Math.sin(time * 2.1 + i * 1.7) * 0.45; b += Math.cos(time * 1.7 + i * 2.9) * 0.45 + 0.5; }
-          tx = u.x + a * rx + b * fx; tz = u.z + a * rz + b * fz; th = u.f + _o.h;
+          tx = u.x + a * rx + b * fx; tz = u.z + a * rz + b * fz; th = march ? v.mh : u.f + _o.h;
         }
         let x = px[i], z = pz[i], sp = 0;
         const dx = tx - x, dz = tz - z, d = Math.sqrt(dx * dx + dz * dz);
@@ -319,11 +341,14 @@ export class View {
 
       if (v.gun) {
         const G = gunCount(u), GM = v.gun, gm = GM.mat;
-        const c = Math.cos(u.f), s = Math.sin(u.f);
+        // each gun is swung round on its own ground: toward the road when moving, toward the front when halted
+        const gt = march ? v.mh : u.f;
+        if (snap) v.gh = gt; else v.gh += clamp(angDiff(gt, v.gh), -1.6 * dt, 1.6 * dt);
+        const c = Math.cos(v.gh), s = Math.sin(v.gh);
         for (let g = 0; g < G; g++) {
           const lat = (g - (G - 1) / 2) * def.sx, rc = v.recoil[g];
           if (rc > 0) v.recoil[g] = Math.max(0, rc - dt * 1.2);
-          const x = u.x + lat * rx - fx * rc * 1.2, z = u.z + lat * rz - fz * rc * 1.2;
+          const x = u.x + lat * rx - s * rc * 1.2, z = u.z + lat * rz - c * rc * 1.2;
           const k = GM.cursor++, o = k * 16;
           gm[o] = c; gm[o + 2] = -s; gm[o + 8] = s; gm[o + 10] = c; gm[o + 12] = x; gm[o + 13] = T.height(x, z); gm[o + 14] = z;
         }

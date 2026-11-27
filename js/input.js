@@ -208,7 +208,9 @@ export class Input {
     return dest;
   }
 
-  // Move a group keeping its relative arrangement; wheel it to face the direction of travel on long moves.
+  // Move a group keeping its relative arrangement; on long moves it ends up facing the direction of travel.
+  // Sent back the way it came, the group about-faces where it stands rather than wheeling right round, so the
+  // units keep their ground relative to each other and only what is left of the turn is wheeled.
   groupMove(us, gx, gz) {
     let cx = 0, cz = 0, sx = 0, sz = 0;
     for (const u of us) { cx += u.x; cz += u.z; sx += Math.sin(u.f); sz += Math.cos(u.f); }
@@ -217,7 +219,8 @@ export class Input {
     const dist = Math.hypot(gx - cx, gz - cz);
     const deploy = this.game.world.phase === 'deploy';
     const delta = dist > 45 && !deploy ? angDiff(Math.atan2(gx - cx, gz - cz), avgF) : 0;
-    const c = Math.cos(delta), s = Math.sin(delta);
+    const wheel = Math.abs(delta) > 2.1 ? delta - Math.sign(delta) * Math.PI : delta;
+    const c = Math.cos(wheel), s = Math.sin(wheel);
     return us.map(u => {
       const ox = u.x - cx, oz = u.z - cz;
       // rotate offset by delta in the (sin, cos) heading convention

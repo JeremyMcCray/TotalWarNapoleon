@@ -71,6 +71,23 @@ export function slotLocal(u, i, out) {
   return out;
 }
 
+// About-face: the unit's facing has turned half a circle and nobody should have to move for it. Returns, for
+// new slot j, the old slot whose man is already standing there. Ranks swap ends and files mirror. When the last
+// rank was short, its men become the middle of the new front rank and the spare men of the old front rank file
+// round to fill the wings. Gun crews stay with their own gun.
+export function aboutFaceSlot(u, j) {
+  const def = u.def, n = u.men;
+  if (u.flags & FL.SQUARE) return (j ^ 2) < n ? j ^ 2 : j;   // opposite face of the square
+  const art = def.cls === 'art';
+  const P = art ? def.crewPerGun : effFiles(u), R = Math.ceil(n / P), last = (R - 1) * P, m = n - last;
+  const q = (j / P) | 0, c = j % P;
+  if (art) return q === 0 ? (c < m ? last + c : c) : q === R - 1 ? c : (R - 1 - q) * P + c;
+  const off = (P - m) >> 1;
+  if (q === 0) return c >= off && c < off + m ? last + off + m - 1 - c : P - 1 - c;
+  if (q === R - 1) return P - 1 - off - c;
+  return (R - 1 - q) * P + P - 1 - c;
+}
+
 export function gunCount(u) { return Math.max(1, Math.ceil(u.men / u.def.crewPerGun)); }
 
 // --- 2D geometry helpers -------------------------------------------------

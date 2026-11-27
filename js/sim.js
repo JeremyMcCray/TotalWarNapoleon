@@ -5,6 +5,7 @@ import { FL, ST, ARC, ART_ARC, defaultFiles, clampFiles, effFiles, defaultWidth,
 export { FL, ST };
 
 const _p = { x: 0, z: 0 };
+const ABOUT_FACE = Math.PI / 2 + 0.15;   // a change of front wider than this starts with an about-face
 
 // ---------------------------------------------------------------------------
 // Army construction (deterministic: host and guest call this with the same config)
@@ -319,20 +320,35 @@ export class Sim {
     return m;
   }
 
+  // Change front toward `want`. Past a quarter turn the unit about-faces first: every man turns on the spot and
+  // the rear rank becomes the front, so the line never swings through more than a quarter circle.
+  face(u, want, maxStep) {
+    if (!u.sq && Math.abs(angDiff(want, u.f)) > ABOUT_FACE) {
+      u.f += u.f > 0 ? -Math.PI : Math.PI;
+      u.settle = Math.max(u.settle, u.def.cls === 'art' ? 3 : 1.2);
+    }
+    return this.turnToward(u, want, maxStep);
+  }
+
   // returns true while the unit is still moving or wheeling
   moveToward(u, x, z, finalF, dt, run) {
     const def = u.def;
     const dx = x - u.x, dz = z - u.z, d = Math.hypot(dx, dz);
     if (d > 0.4) {
-      const far = d > 14 || finalF === null;
-      const diff = this.turnToward(u, far ? Math.atan2(dx, dz) : finalF, def.turn * dt);
       let sp = (run ? def.run : def.walk) * this.speedMods(u, dx, dz, d);
-      if (far) sp *= clamp(1.25 - diff / 0.9, 0.12, 1); else sp = Math.min(sp, def.walk) * 0.85;
+      if (finalF === null) {
+        // closing on a target: bring the front round to the line of advance, slowing while it wheels
+        sp *= clamp(1.25 - this.face(u, Math.atan2(dx, dz), def.turn * dt) / 0.9, 0.12, 1);
+      } else {
+        // marching to a spot: the formation takes up its final facing on the way and the men simply step off
+        // toward the destination (by the flank or to the rear if need be) instead of the block wheeling to lead
+        sp *= clamp(1.25 - this.face(u, finalF, def.turn * dt) / 0.9, 0.5, 1);
+      }
       const step = Math.min(d, sp * dt);
       u.x += dx / d * step; u.z += dz / d * step; u.speed = sp;
       return true;
     }
-    if (finalF !== null) { u.speed = 0; return this.turnToward(u, finalF, def.turn * dt) > 0.02; }
+    if (finalF !== null) { u.speed = 0; return this.face(u, finalF, def.turn * dt) > 0.02; }
     return false;
   }
 
@@ -353,7 +369,7 @@ export class Sim {
     const dc = Math.hypot(t.x - u.x, t.z - u.z), dn = Math.hypot(_p.x - u.x, _p.z - u.z);
     if (dn <= def.range * 0.94 && this.los(u, t)) {
       const px = dc <= def.range ? t.x : _p.x, pz = dc <= def.range ? t.z : _p.z;
-      if (!u.sq) this.turnToward(u, Math.atan2(px - u.x, pz - u.z), def.turn * dt);
+      if (!u.sq) this.face(u, Math.atan2(px - u.x, pz - u.z), def.turn * dt);
       return false; // stationary: ranged() does the shooting
     }
     return this.moveToward(u, t.x, t.z, null, dt, run);
@@ -401,7 +417,7 @@ export class Sim {
       }
       // nothing in our arc but an enemy within range: pivot to face it
       if (!tgt && nearOut && !u.ord && !u.sq && this.los(u, nearOut)) {
-        this.turnToward(u, Math.atan2(nearOut.x - u.x, nearOut.z - u.z), def.turn * 0.6 * dt);
+        this.face(u, Math.atan2(nearOut.x - u.x, nearOut.z - u.z), def.turn * 0.6 * dt);
       }
     }
     u.tgt = tgt ? tgt.id : -1;
@@ -704,6 +720,7 @@ export class Replica {
     const k = 1 - Math.exp(-dt * 10);
     for (const u of this.units) {
       u.x += (u.nx - u.x) * k; u.z += (u.nz - u.z) * k;
+      if (Math.abs(angDiff(u.nf, u.f)) > Math.PI / 2) u.f += Math.PI;   // an about-face is a jump, not a spin
       u.f += angDiff(u.nf, u.f) * k;
       const s = Math.sin(u.f), c = Math.cos(u.f);
       u.fx = s; u.fz = c; u.rx = -c; u.rz = s;
